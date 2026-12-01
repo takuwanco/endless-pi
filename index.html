@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10101a">
+  <meta name="description" content="自分で円周率を読むためのペースガイドです。設定した速度で読む桁が一つずつ変わります。">
+  <title>Endless π — 円周率プレイヤー</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="pi.js"></script>
+  <script defer src="player.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">π</span> Endless π</div>
+      <span id="status" class="status" role="status">待機中</span>
+    </div>
+  </header>
+
+  <main>
+    <div class="intro">
+      <h1>円周率プレイヤー</h1>
+      <p>ハイライトに合わせて、円周率を一桁ずつ読む。</p>
+    </div>
+
+    <div class="dashboard">
+      <section class="panel reader" aria-labelledby="reader-title">
+        <div class="panel-heading">
+          <h2 id="reader-title">読む位置</h2>
+          <span id="position">整数部</span>
+        </div>
+        <div id="digits" class="digit-grid" aria-label="円周率の桁"></div>
+        <div class="transport">
+          <button class="play-button" id="play" type="button">
+            <span id="play-icon" class="play-icon" aria-hidden="true"></span><span id="play-label">再生する</span>
+          </button>
+          <button class="reset-button" id="reset" type="button"><span aria-hidden="true">↺</span> 最初から</button>
+        </div>
+      </section>
+
+      <aside class="panel tempo" aria-labelledby="tempo-title">
+        <h2 id="tempo-title">桁送り速度</h2>
+        <div class="tempo-value">
+          <label for="speed-number" class="sr-only">桁送り速度（桁 / 分）</label>
+          <input id="speed-number" type="number" min="30" max="300" step="1" value="120" inputmode="numeric">
+          <span>桁 / 分</span>
+        </div>
+        <label for="speed" class="sr-only">桁送り速度のスライダー（桁 / 分）</label>
+        <div class="adjust">
+          <button id="slower" type="button" aria-label="速度を10桁毎分下げる">−</button>
+          <input id="speed" type="range" min="30" max="300" step="1" value="120">
+          <button id="faster" type="button" aria-label="速度を10桁毎分上げる">+</button>
+        </div>
+        <div class="range-labels" aria-hidden="true"><span>30</span><span>300</span></div>
+        <div class="presets" aria-label="速度のプリセット" role="group">
+          <button type="button" data-rate="60">60</button>
+          <button type="button" data-rate="120">120</button>
+          <button type="button" data-rate="180">180</button>
+          <button type="button" data-rate="240">240</button>
+        </div>
+        <p id="interval" class="interval">1桁あたり 0.5 秒</p>
+      </aside>
+    </div>
+    <p class="shortcut"><kbd>Space</kbd><span>再生 / 一時停止</span></p>
+  </main>
+</body>
+</html>
