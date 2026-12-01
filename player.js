@@ -1,23 +1,29 @@
 const elements = Object.fromEntries(
   ['status', 'position', 'digits', 'play', 'play-icon', 'play-label', 'reset',
-    'speed', 'speed-number', 'slower', 'faster', 'interval'].map(id => [id, document.getElementById(id)]),
+    'speed', 'speed-number', 'slower', 'faster', 'interval',
+    'jump-form', 'jump-number', 'jump-message'].map(id => [id, document.getElementById(id)]),
 );
 const presets = [...document.querySelectorAll('[data-rate]')];
 const formatter = new Intl.NumberFormat('ja-JP');
 const minSpeed = Number(elements.speed.min);
 const maxSpeed = Number(elements.speed.max);
+const speedPreference = 'endless-pi-speed-v2';
 const columns = 10;
 const visibleRows = 5;
+const maxJump = 1_000_000;
 
 let speed = Number(elements.speed.value);
 try {
-  const saved = Number(localStorage.getItem('endless-pi-speed'));
+  const legacySpeed = localStorage.getItem('endless-pi-speed');
+  // The old version saved its 120 default even when the user made no selection.
+  const saved = Number(localStorage.getItem(speedPreference) ?? (legacySpeed === '120' ? null : legacySpeed));
   if (saved >= minSpeed && saved <= maxSpeed) speed = saved;
 } catch { /* Storage is optional. */ }
 
 let digits = piText(1024);
 let worker;
 let computing = false;
+let jumpIndex;
 let playing = false;
 let paused = false;
 let pausedAt = 0;
@@ -30,9 +36,29 @@ let firstVisibleRow = -1;
 let renderedIndex = -1;
 let activeCell;
 
-function prepareDigits(index) {
-  if (digits.length - index > 256 || computing) return;
-  const precision = (digits.length - 2) * 2;
+function finishCalculation(result) {
+  computing = false;
+  digits = result;
+  if (jumpIndex !== undefined) {
+    tryJump();
+  } else {
+    renderPosition(true);
+  }
+}
+
+function prepareDigits(index, forJump = false) {
+  if (computing || (!forJump && digits.length - index > 256)) return;
+  const precision = Math.max((digits.length - 2) * 2, forJump ? index + 4096 : 0);
+  function calculateWithoutWorker() {
+    computing = false;
+    if (jumpIndex !== undefined && precision > 20_000) {
+      jumpIndex = undefined;
+      elements['jump-message'].textContent = '桁を計算できませんでした。もう一度お試しください。';
+      updateTransport();
+      return;
+    }
+    finishCalculation(piText(precision));
+  }
   if (!worker) {
     try {
       const code = `${piText.toString()}\nself.onmessage = ({ data }) => self.postMessage(piText(data));`;
@@ -42,24 +68,17 @@ function prepareDigits(index) {
       } finally {
         URL.revokeObjectURL(url);
       }
-      worker.onmessage = ({ data }) => {
-        computing = false;
-        digits = data;
-        renderPosition(true);
-      };
-      worker.onerror = () => {
-        worker.terminate();
-        worker = undefined;
-        computing = false;
-        digits = piText((digits.length - 2) * 2);
-        renderPosition(true);
-      };
+      worker.onmessage = ({ data }) => finishCalculation(data);
     } catch {
-      digits = piText(precision);
-      renderPosition(true);
+      calculateWithoutWorker();
       return;
     }
   }
+  worker.onerror = () => {
+    worker.terminate();
+    worker = undefined;
+    calculateWithoutWorker();
+  };
   computing = true;
   worker.postMessage(precision);
 }
@@ -131,6 +150,7 @@ function renderPosition(force = false) {
 }
 
 function updateTransport() {
+  elements.play.disabled = jumpIndex !== undefined;
   elements['play-icon'].classList.toggle('is-pause', playing);
   elements['play-label'].textContent = playing ? '一時停止' : paused ? '再開する' : '再生する';
   elements.status.textContent = playing ? '再生中' : paused ? '一時停止中' : '待機中';
@@ -138,6 +158,7 @@ function updateTransport() {
 }
 
 function togglePlayback() {
+  if (jumpIndex !== undefined) return;
   const now = performance.now();
   if (playing) {
     playing = false;
@@ -166,6 +187,14 @@ function togglePlayback() {
 function resetPlayback() {
   clearInterval(timer);
   cancelAnimationFrame(animation);
+  if (jumpIndex !== undefined) {
+    worker?.terminate();
+    worker = undefined;
+    computing = false;
+    jumpIndex = undefined;
+  }
+  elements['jump-message'].textContent = '';
+  elements['jump-number'].removeAttribute('aria-invalid');
   current = undefined;
   nextIndex = 0;
   nextStart = 0;
@@ -175,7 +204,44 @@ function resetPlayback() {
   renderPosition();
 }
 
-function setSpeed(value) {
+function tryJump() {
+  if (jumpIndex >= digits.length) {
+    prepareDigits(jumpIndex, true);
+    return;
+  }
+
+  nextIndex = jumpIndex;
+  jumpIndex = undefined;
+  current = undefined;
+  paused = false;
+  elements['jump-message'].textContent = '';
+  togglePlayback();
+  if (elements['jump-form'].contains(document.activeElement)) elements.play.focus({ preventScroll: true });
+}
+
+function jumpToDigit(event) {
+  event.preventDefault();
+  const input = elements['jump-number'];
+  const value = input.value.trim().normalize('NFKC');
+  const place = /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(value) ? Number(value.replaceAll(',', '')) : NaN;
+  if (!Number.isInteger(place) || place < 1 || place > maxJump) {
+    input.setAttribute('aria-invalid', 'true');
+    elements['jump-message'].textContent = `1〜${formatter.format(maxJump)}の桁番号を入力してください。`;
+    input.focus();
+    return;
+  }
+
+  input.removeAttribute('aria-invalid');
+  if (playing) togglePlayback();
+  jumpIndex = place + 1;
+  if (jumpIndex >= digits.length) {
+    elements['jump-message'].textContent = `小数第 ${formatter.format(place)} 桁まで計算中…`;
+    updateTransport();
+  }
+  tryJump();
+}
+
+function setSpeed(value, remember = true) {
   const previous = speed;
   speed = Math.max(minSpeed, Math.min(maxSpeed, Math.round(value)));
   elements.speed.value = speed;
@@ -185,7 +251,9 @@ function setSpeed(value) {
   elements.faster.disabled = speed === maxSpeed;
   elements.interval.textContent = `1桁あたり ${Number((60 / speed).toFixed(3))} 秒`;
   for (const preset of presets) preset.setAttribute('aria-pressed', String(Number(preset.dataset.rate) === speed));
-  try { localStorage.setItem('endless-pi-speed', speed); } catch { /* Storage is optional. */ }
+  if (remember) {
+    try { localStorage.setItem(speedPreference, speed); } catch { /* Storage is optional. */ }
+  }
 
   if (speed === previous || !current || (!playing && !paused)) return;
   const now = paused ? pausedAt : performance.now();
@@ -199,6 +267,11 @@ function setSpeed(value) {
 
 elements.play.addEventListener('click', togglePlayback);
 elements.reset.addEventListener('click', resetPlayback);
+elements['jump-form'].addEventListener('submit', jumpToDigit);
+elements['jump-number'].addEventListener('input', () => {
+  elements['jump-number'].removeAttribute('aria-invalid');
+  if (jumpIndex === undefined) elements['jump-message'].textContent = '';
+});
 elements.speed.addEventListener('input', () => setSpeed(Number(elements.speed.value)));
 function commitSpeedNumber() {
   const value = elements['speed-number'].valueAsNumber;
@@ -223,6 +296,6 @@ document.addEventListener('keydown', event => {
   if (!event.repeat) togglePlayback();
 });
 
-setSpeed(speed);
+setSpeed(speed, false);
 updateTransport();
 renderPosition();
